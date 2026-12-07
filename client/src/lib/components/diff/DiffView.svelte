@@ -7,6 +7,7 @@
   import { FILE_LEVEL } from "$lib/state/cursorSteps";
   import FileSection from "./FileSection.svelte";
   import StaleComments from "../StaleComments.svelte";
+  import SelectionComment from "./SelectionComment.svelte";
 
   const { diff, ui, prefs, cursor } = getAppState();
   const ordered = useOrderedFiles();
@@ -47,4 +48,5 @@
       <FileSection {file} />
     {/each}
   </div>
+  <SelectionComment />
 {/if}
