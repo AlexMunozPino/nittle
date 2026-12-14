@@ -36,6 +36,11 @@ export function createCommentsStore(
   let error = $state<string | null>(null);
 
   const comments = (): Comment[] => commentsOf(review.record);
+  // a range review shows one view at a time: the whole range or one of its commits. a comment
+  // belongs to the view it was written on, because its line numbers count on that view's diff.
+  const selectedCommit = (): string | null => getCurrentDiff()?.meta?.selectedCommit ?? null;
+  const inView = (c: Comment, hash: string | null): boolean => (c.commit ?? null) === hash;
+  const visible = (): Comment[] => comments().filter((c) => inView(c, selectedCommit()));
   const viewed = (): string[] => {
     const r = review.record;
     return r ? r.viewed : [];
@@ -142,10 +147,10 @@ export function createCommentsStore(
       return comments();
     },
     get anchored(): Comment[] {
-      return partitionComments(comments(), getCurrentDiff() ?? EMPTY_DIFF).anchored;
+      return partitionComments(visible(), getCurrentDiff() ?? EMPTY_DIFF).anchored;
     },
     get stale(): Comment[] {
-      return partitionComments(comments(), getCurrentDiff() ?? EMPTY_DIFF).stale;
+      return partitionComments(visible(), getCurrentDiff() ?? EMPTY_DIFF).stale;
     },
     get error(): string | null {
       return error;
@@ -155,11 +160,20 @@ export function createCommentsStore(
     },
     // unresolved comment count for a file, for the index badge.
     countFor(path: string): number {
-      return comments().filter((c) => c.file === path && !isResolved(c)).length;
+      return visible().filter((c) => c.file === path && !isResolved(c)).length;
+    },
+    // unresolved comment count of one view of a range review (null = the whole range).
+    countForView(hash: string | null): number {
+      return comments().filter((c) => inView(c, hash) && !isResolved(c)).length;
     },
     toggleViewed,
-    // skips an id that is already there, so a repeated undo can't duplicate a comment
-    add: (comment: Comment) => persist((current) => (current.some((c) => c.id === comment.id) ? current : [...current, comment])),
+    // skips an id that is already there, so a repeated undo can't duplicate a comment.
+    // a new comment written on one commit of a range records that commit.
+    add: (comment: Comment) => {
+      const hash = selectedCommit();
+      const stamped = hash && comment.commit === undefined ? { ...comment, commit: hash } : comment;
+      return persist((current) => (current.some((c) => c.id === stamped.id) ? current : [...current, stamped]));
+    },
     edit: (id: string, patch: Partial<Comment>) =>
       persist((current) => current.map((c) => (c.id === id ? { ...c, ...patch } : c))),
     remove: (id: string) => removeComment(id).then((result) => result.error),

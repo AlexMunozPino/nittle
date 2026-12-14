@@ -3,6 +3,7 @@ import {
   removeLegacyReview, replyToComment, returnFeedback, setCommentStatus, updateReviewRecord,
 } from "../core/reviewRecords";
 import { captureRound } from "../core/reviewRounds";
+import { diffOfView, rangeNewRef } from "./commitViews";
 import type { ReviewRecord } from "../types";
 import type { ServerContext } from "./handlers";
 import { apiError, json } from "./respond";
@@ -38,7 +39,8 @@ export function handleGetReview(url: URL, selectedId?: string): Response {
 function withRound(record: ReviewRecord, ctx?: ServerContext): ReviewRecord {
   if (!ctx) return record;
   try {
-    const lastRound = captureRound(ctx.cwd, ctx.newRef, ctx.diff.files.map((file) => file.path));
+    const whole = diffOfView(ctx, null) ?? ctx.diff; // the round covers the whole range, whatever commit is on screen
+    const lastRound = captureRound(ctx.cwd, rangeNewRef(ctx), whole.files.map((file) => file.path));
     return updateReviewRecord(record.id, { lastRound });
   } catch { return record; }
 }

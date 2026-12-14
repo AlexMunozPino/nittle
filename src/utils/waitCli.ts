@@ -3,10 +3,10 @@
 
 import type { ReviewLaunch } from "../core/reviewLaunch";
 import { PRODUCT } from "../core/product";
-import { compileReviewPrompt } from "../core/promptCompiler";
 import { readReviewRecord } from "../core/reviewRecords";
 import { waitForReview, TAB_CLOSE_GRACE_MS, type WaitOutcome } from "../core/waitForReview";
 import { found } from "../mcp/reviewOperations";
+import { compileContextPrompt } from "../server/commitViews";
 import { EXIT_CANCELLED, EXIT_RETURNED, EXIT_STOPPED, EXIT_TAB_CLOSED } from "../core/waitExit";
 import { productEnv } from "./env";
 
@@ -33,7 +33,7 @@ function stdoutFor(launch: ReviewLaunch, outcome: WaitOutcome, json: boolean): s
   if (json) return `${JSON.stringify(found(id))}\n`;
   if (outcome !== "feedback" || !record) return "";
   const review = { meta: { ref: record.target.ref, createdAt: record.createdAt, updatedAt: record.updatedAt }, viewed: record.viewed, comments: record.comments };
-  return `${compileReviewPrompt(launch.ctx.diff, review, record.summary)}\n`;
+  return `${compileContextPrompt(launch.ctx, review, record.summary)}\n`;
 }
 
 export async function runWait(launch: ReviewLaunch, json: boolean, say: (line: string) => void): Promise<number> {

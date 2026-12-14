@@ -35,7 +35,16 @@ export interface DiffMeta {
   mode: string; // "working tree" | "staged" | "branch" | "range"
   source: string; // the "new" side label, e.g. "working tree" or "feature/x"
   target: string; // the "base" side label, e.g. "main"
-  commit?: CommitInfo; // present when the target is a single commit (`nittle show`)
+  commit?: CommitInfo; // present when the target is a single commit (`nittle show`) or one commit of a range is on screen
+  commits?: RangeCommit[]; // a range's commits, oldest first; present when it holds two or more
+  selectedCommit?: string; // full hash of the range commit on screen; absent = the whole range
+}
+
+// one commit of a reviewed range: the range can be reviewed commit by commit or as a whole
+export interface RangeCommit {
+  hash: string;
+  shortHash: string;
+  subject: string;
 }
 
 // the commit under review, shown above the files
@@ -85,6 +94,7 @@ export interface Comment {
   status?: ReviewCommentStatus;
   replies?: CommentReply[];
   resolved?: boolean; // true = kept for the record but excluded from the compiled prompt + open counts
+  commit?: string; // full hash of the range commit the comment was written on; absent = the whole range
   createdAt: string; // ISO 8601
 }
 

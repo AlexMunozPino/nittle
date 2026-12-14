@@ -4,6 +4,7 @@
   import TopBar from "$lib/components/TopBar.svelte";
   import Mark from "$lib/components/Mark.svelte";
   import CommitHeader from "$lib/components/CommitHeader.svelte";
+  import RangeCommitTabs from "$lib/components/RangeCommitTabs.svelte";
   import FileIndex from "$lib/components/FileIndex.svelte";
   import DiffView from "$lib/components/diff/DiffView.svelte";
   import ServerGoneBanner from "$lib/components/ServerGoneBanner.svelte";
@@ -88,6 +89,7 @@
     </p>
   {:else if diff.state.status === "ready"}
     <TopBar />
+    <RangeCommitTabs />
     <SyncNotice />
     <LegacyPrompt />
     {#if comments.error}

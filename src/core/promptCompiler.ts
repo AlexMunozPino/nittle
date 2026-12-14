@@ -1,4 +1,4 @@
-import type { DiffResult, ReviewFile, Comment, DiffFile, DiffLine } from "../types";
+import type { DiffResult, ReviewFile, Comment, DiffFile, DiffLine, RangeCommit } from "../types";
 import { type Side, sideOf, numOn, rangeEnd, isAnchored, isOpenComment } from "./anchor";
 import { expandSuggestions, type LineRange } from "./suggestionPrompt";
 
@@ -6,6 +6,13 @@ import { expandSuggestions, type LineRange } from "./suggestionPrompt";
 // pure: all header values derive from inputs, no clock access.
 
 const DIVIDER = "\n\n---\n\n";
+const SHORT_HASH_LENGTH = 7;
+
+// comments written on one commit of a range anchor to that commit's diff, not the whole range's
+export interface PromptViews {
+  diffs: Map<string, DiffResult>; // keyed by commit hash
+  commits: RangeCommit[];
+}
 
 // lines that carry a number on `side`: new = additions + context, old = deletions + context.
 function lineSlice(file: DiffFile, side: Side): DiffLine[] {
@@ -60,16 +67,16 @@ function joinTexts(comments: Comment[], expand: (text: string) => string = (text
   return comments.map((c) => `${c.tag ? `**[${c.tag}]** ${expand(c.text)}` : expand(c.text)}${replyThread(c)}`).join("\n\n");
 }
 
-function fileLevelSection(file: string, comments: Comment[]): string {
+function fileLevelSection(file: string, comments: Comment[], where: string): string {
   // file-level: header then the comment text directly, no code block.
-  return `### ${file} — File-level\n\n${joinTexts(comments)}`;
+  return `### ${file} — File-level${where}\n\n${joinTexts(comments)}`;
 }
 
-function lineSection(file: string, diffFile: DiffFile | undefined, side: Side, start: number, end: number, comments: Comment[]): string {
+function lineSection(file: string, diffFile: DiffFile | undefined, side: Side, start: number, end: number, comments: Comment[], where: string): string {
   // new side uses "Line n" / "Lines a–b"; old side prefixes with "Old" for removed lines.
   const one = side === "old" ? "Old line" : "Line";
   const many = side === "old" ? "Old lines" : "Lines";
-  const header = start === end ? `### ${file} — ${one} ${start}` : `### ${file} — ${many} ${start}–${end}`;
+  const header = `${start === end ? `### ${file} — ${one} ${start}` : `### ${file} — ${many} ${start}–${end}`}${where}`;
   const block = diffFile ? buildContextBlock(diffFile, side, start, end) : "";
   // comments sharing the exact side+range share one block; different ranges are separate sections.
   const range: LineRange = { path: file, side, start, end };
@@ -78,11 +85,11 @@ function lineSection(file: string, diffFile: DiffFile | undefined, side: Side, s
 
 // groups a file's comments into ordered sections: file-level first, then by range
 // (start asc, end asc, new side before old). same side+start+end merge into one section.
-function sectionsForFile(file: string, diffFile: DiffFile | undefined, comments: Comment[]): string[] {
+function sectionsForFile(file: string, diffFile: DiffFile | undefined, comments: Comment[], where = ""): string[] {
   const out: string[] = [];
 
   const fileLevel = comments.filter((c) => c.line === null);
-  if (fileLevel.length > 0) out.push(fileLevelSection(file, fileLevel));
+  if (fileLevel.length > 0) out.push(fileLevelSection(file, fileLevel, where));
 
   const byRange = new Map<string, { side: Side; start: number; end: number; comments: Comment[] }>();
   for (const c of comments) {
@@ -101,36 +108,52 @@ function sectionsForFile(file: string, diffFile: DiffFile | undefined, comments:
     (a, b) => a.start - b.start || a.end - b.end || sideRank(a.side) - sideRank(b.side)
   );
   for (const r of ranges) {
-    out.push(lineSection(file, diffFile, r.side, r.start, r.end, r.comments));
+    out.push(lineSection(file, diffFile, r.side, r.start, r.end, r.comments, where));
   }
   return out;
 }
 
-export function compileReviewPrompt(diff: DiffResult, review: ReviewFile, summary?: string): string {
+// the header suffix that says which commit of the range a comment's line numbers belong to
+function commitWhere(hash: string, views: PromptViews | undefined): string {
+  const commit = views?.commits.find((c) => c.hash === hash);
+  const short = commit?.shortHash ?? hash.slice(0, SHORT_HASH_LENGTH);
+  return commit?.subject ? ` (as of commit ${short}: ${commit.subject})` : ` (as of commit ${short})`;
+}
+
+export function compileReviewPrompt(diff: DiffResult, review: ReviewFile, summary?: string, views?: PromptViews): string {
   const ref = review.meta.ref;
   const date = review.meta.updatedAt.slice(0, 10);
   const title = `## Code Review — ${ref} — ${date}`;
 
   // resolved comments stay in the file for the record; orphaned comments (anchor no longer
   // in the diff) are managed in the ui. both are left out of the prompt.
-  const open = review.comments.filter((c) => isOpenComment(c) && isAnchored(c, diff));
+  // a comment on one commit of the range is checked against that commit's diff.
+  const diffOf = (c: Comment): DiffResult | undefined => (c.commit ? views?.diffs.get(c.commit) : diff);
+  const open = review.comments.filter((c) => {
+    const own = diffOf(c);
+    return isOpenComment(c) && own !== undefined && isAnchored(c, own);
+  });
 
+  // one bucket per file and view; the whole range's comments come before each commit's, in range order.
+  const order = (hash: string | undefined): number => (hash ? 1 + (views?.commits.findIndex((c) => c.hash === hash) ?? 0) : 0);
   const byFile = new Map<string, Comment[]>();
   for (const c of open) {
-    const bucket = byFile.get(c.file) ?? [];
+    const key = `${c.file}\0${c.commit ?? ""}`;
+    const bucket = byFile.get(key) ?? [];
     bucket.push(c);
-    byFile.set(c.file, bucket);
+    byFile.set(key, bucket);
   }
-
-  const diffByPath = new Map(diff.files.map((f) => [f.path, f]));
+  const buckets = [...byFile.values()].sort((a, b) => a[0]!.file.localeCompare(b[0]!.file) || order(a[0]!.commit) - order(b[0]!.commit));
 
   const sections: string[] = [];
-  for (const file of [...byFile.keys()].sort()) {
-    sections.push(...sectionsForFile(file, diffByPath.get(file), byFile.get(file) ?? []));
+  for (const bucket of buckets) {
+    const first = bucket[0]!;
+    const diffFile = diffOf(first)?.files.find((f) => f.path === first.file);
+    sections.push(...sectionsForFile(first.file, diffFile, bucket, first.commit ? commitWhere(first.commit, views) : ""));
   }
 
   const total = open.length;
-  const fileCount = byFile.size;
+  const fileCount = new Set(open.map((c) => c.file)).size;
   const summaryLine = `## Summary: ${total} comment(s) across ${fileCount} file(s)`;
 
   const trimmedSummary = summary?.trim();

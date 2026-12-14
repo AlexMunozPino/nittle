@@ -43,7 +43,7 @@ function route(ctx: ServerContext, req: Request): Response | Promise<Response> {
   const { method } = req;
 
   if (method === "GET") {
-    if (pathname === "/api/diff") return handleGetDiff(ctx);
+    if (pathname === "/api/diff") return handleGetDiff(ctx, new URL(req.url));
     if (pathname === "/api/comments") return handleGetComments(ctx);
     if (pathname === "/api/compile") return handleGetCompile(ctx, new URL(req.url));
     if (pathname === "/api/update") return handleGetUpdate(ctx);

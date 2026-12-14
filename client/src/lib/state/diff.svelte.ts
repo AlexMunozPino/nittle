@@ -10,7 +10,7 @@ export type DiffState =
   | { status: "ready"; diff: DiffResult }
   | { status: "error"; message: string };
 
-type Deps = { getDiff: (signal?: AbortSignal) => Promise<DiffResult> };
+type Deps = { getDiff: (signal?: AbortSignal, commit?: string | null) => Promise<DiffResult> };
 
 const isAbort = (err: unknown): boolean =>
   err instanceof DOMException && err.name === "AbortError";
@@ -23,6 +23,8 @@ export function createDiffStore(deps: Deps = { getDiff }) {
   let refreshFailed = $state(false);
   let refreshing = $state(false);
   let inflight: AbortController | null = null;
+  // the range commit on screen; null = the whole range (or a review that is not a range)
+  let selectedCommit = $state<string | null>(null);
 
   const ready = $derived(state.status === "ready" ? state.diff : undefined);
   // sidebar tree order, so the diff pane and j/k walk files the way the tree lists them.
@@ -56,23 +58,34 @@ export function createDiffStore(deps: Deps = { getDiff }) {
     get refreshing(): boolean {
       return refreshing;
     },
+    get selectedCommit(): string | null {
+      return selectedCommit;
+    },
     async load(): Promise<void> {
       const signal = begin();
       state = { status: "loading" };
       refreshFailed = false;
       try {
-        state = { status: "ready", diff: await deps.getDiff(signal) };
+        state = { status: "ready", diff: await deps.getDiff(signal, selectedCommit) };
       } catch (err) {
         if (isAbort(err)) return;
         state = { status: "error", message: messageOf(err) };
       }
+    },
+    // show one commit of a range review, or the whole range with null; a failure keeps the last view.
+    async selectCommit(hash: string | null): Promise<void> {
+      if (hash === selectedCommit) return;
+      const previous = selectedCommit;
+      selectedCommit = hash;
+      await this.refresh();
+      if (refreshFailed) selectedCommit = previous;
     },
     // re-fetch; adopt on success, otherwise keep the last good diff if we have one.
     async refresh(): Promise<void> {
       const signal = begin();
       refreshing = true;
       try {
-        state = { status: "ready", diff: await deps.getDiff(signal) };
+        state = { status: "ready", diff: await deps.getDiff(signal, selectedCommit) };
         refreshFailed = false;
       } catch (err) {
         if (isAbort(err)) return;
